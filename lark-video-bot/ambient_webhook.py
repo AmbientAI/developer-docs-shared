@@ -179,7 +179,9 @@ def work_once(lark: lv.LarkClient) -> bool:
     clip = event["evidence_clip"]
     started = time.monotonic()
     try:
-        post_clip(lark, clip["url"], fmt=clip.get("format") or "mp4", caption=caption_for(event))
+        message_id = post_clip(
+            lark, clip["url"], fmt=clip.get("format") or "mp4", caption=caption_for(event)
+        )
     except Exception as exc:
         attempts += 1
         error = f"{type(exc).__name__}: {exc}"[:500]
@@ -203,7 +205,7 @@ def work_once(lark: lv.LarkClient) -> bool:
         "UPDATE alerts SET state = 'posted', attempts = ?, error = NULL, updated = ? WHERE alert_id = ?",
         (attempts + 1, time.time(), alert_id),
     )
-    log.info("alert %s posted in %.1fs", alert_id, time.monotonic() - started)
+    log.info("alert %s posted in %.1fs as Lark message %s", alert_id, time.monotonic() - started, message_id)
     return True
 
 
