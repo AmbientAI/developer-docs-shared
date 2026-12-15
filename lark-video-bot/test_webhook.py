@@ -12,13 +12,23 @@ body = json.loads(Path(__file__).with_name("sample_payload.json").read_text())
 assert aw.handle_delivery(None, body) == (1, 0)
 assert posts[0][1] == "mp4" and "Tailgating" in posts[0][2]
 
-# The same alert delivered again (a retry or a status update) is not posted twice.
+# The same alert delivered again (a retry or an update) is not posted twice,
+# even when the clip comes back under a different signed URL.
 assert aw.handle_delivery(None, body) == (0, 1)
+resigned = copy.deepcopy(body)
+resigned["events"][0]["evidence_clip"]["url"] += "?Signature=other"
+assert aw.handle_delivery(None, resigned) == (0, 1)
 
-# The first delivery of an alert usually has no clip yet: skipped, not an error.
+# ...but only for SEEN_TTL_SECONDS; after that the id is forgotten.
+aw._SEEN[12345] -= aw.SEEN_TTL_SECONDS + 1
+assert aw.handle_delivery(None, body) == (1, 0)
+
+# A delivery without a clip is skipped and does not block the later one that has it.
 early = copy.deepcopy(body)
 early["events"][0].update(id=999, evidence_clip=None)
 assert aw.handle_delivery(None, early) == (0, 1)
+early["events"][0]["evidence_clip"] = body["events"][0]["evidence_clip"]
+assert aw.handle_delivery(None, early) == (1, 0)
 
 # A post that fails is not remembered, so the next delivery tries again.
 def boom(*a, **kw):
@@ -31,7 +41,7 @@ try:
     raise AssertionError("expected the failure to propagate")
 except RuntimeError:
     pass
-assert (1000, late["events"][0]["evidence_clip"]["url"]) not in aw._SEEN
+assert 1000 not in aw._SEEN
 
-assert len(posts) == 1
+assert len(posts) == 3
 print("ok")

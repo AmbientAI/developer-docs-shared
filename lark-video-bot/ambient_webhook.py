@@ -21,9 +21,10 @@ Each webhook is an HTTP POST with a JSON body. This module reads only these fiel
 The request carries a shared secret in the ``x-ambient-webhook-key`` header; anything
 without the right value is rejected.
 
-An alert is usually sent first with ``evidence_clip: null`` and sent again once the
-clip is ready, so events without a clip are skipped and each (alert id, clip url) is
-posted once. mp4 goes through Lark's video path (inline player) and gif through the
+The same alert can be delivered several times (retries, updates), with or without a
+clip each time. An alert is posted the first time it arrives with a clip; deliveries
+without a clip are skipped, and repeats of a posted alert id are ignored for
+SEEN_TTL_SECONDS. mp4 goes through Lark's video path (inline player) and gif through the
 image path (Lark animates GIFs in place).
 
 Run:
@@ -42,6 +43,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -59,9 +61,24 @@ PORT = int(os.environ.get("PORT", "8080"))
 # A signed URL expires; replace it when the demo stops working.
 SAMPLE_CLIP_URL = os.environ.get("SAMPLE_CLIP_URL", "")
 
-# Deliveries already posted, as (alert id, clip url).
+# Alert ids already posted -> when. Keyed on the id alone, because the same clip can
+# arrive under a different signed URL.
 # shortcut: in memory, so a restart re-posts; use Redis or a table if duplicates matter.
-_SEEN: set = set()
+SEEN_TTL_SECONDS = 600
+_SEEN: Dict[Any, float] = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def _claim(key: Any) -> bool:
+    """True the first time ``key`` is seen within SEEN_TTL_SECONDS."""
+    now = time.monotonic()
+    with _SEEN_LOCK:
+        for old in [k for k, at in _SEEN.items() if now - at > SEEN_TTL_SECONDS]:
+            del _SEEN[old]
+        if key in _SEEN:
+            return False
+        _SEEN[key] = now
+        return True
 
 
 def _lark() -> lv.LarkClient:
@@ -133,20 +150,20 @@ def handle_delivery(lark: lv.LarkClient, body: Dict[str, Any]) -> Tuple[int, int
         clip = event.get("evidence_clip") or {}
         url = clip.get("url")
         if not url:
-            # No clip yet; the alert is sent again once it is ready.
+            # No clip on this delivery; a later one for the same alert may carry it.
             skipped += 1
             continue
-        key = (event.get("id"), url)
-        if key in _SEEN:
+        key = event.get("id") or url
+        # Claimed before posting, so a retry that lands mid-upload is skipped.
+        if not _claim(key):
             skipped += 1
             continue
-        _SEEN.add(key)  # claim before posting, so a retry that lands mid-upload is skipped
         try:
             post_clip(
                 lark, url, fmt=clip.get("format") or "mp4", caption=caption_for(event),
             )
         except BaseException:
-            _SEEN.discard(key)  # let the next delivery of this alert try again
+            _SEEN.pop(key, None)  # let the next delivery of this alert try again
             raise
         posted += 1
     return posted, skipped
