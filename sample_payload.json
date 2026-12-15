@@ -1,0 +1,16 @@
+{
+  "events": [
+    {
+      "id": 12345,
+      "threat_signature": "Tailgating",
+      "severity": "Critical",
+      "site": "HQ",
+      "stream": "Lobby Cam 2",
+      "link": "https://example.com/replace-with-the-alert-link",
+      "evidence_clip": {
+        "url": "https://example.com/replace-with-a-direct-mp4-link.mp4",
+        "format": "mp4"
+      }
+    }
+  ]
+}
