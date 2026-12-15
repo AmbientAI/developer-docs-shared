@@ -103,6 +103,9 @@ That's it. The next alert shows up in your chat.
 - **Clips over 30 MB** (Lark's upload limit) are posted as a still frame plus a link.
   This is only a fail-safe: no Ambient clip to date has been over this limit.
 - **GIF clips** are posted as animated images.
+- **Nothing is stored on disk.** Each clip is downloaded to a temporary folder, uploaded
+  to Lark and deleted straight away, so disk use does not grow. The only leftover is a
+  single clip if the service is killed in the middle of a post.
 - **Clip links expire.** The service downloads each clip as soon as it arrives, so this
   only matters if you replay old payloads.
 
