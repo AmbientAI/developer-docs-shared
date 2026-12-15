@@ -99,6 +99,8 @@ That's it. The next alert shows up in your chat.
 - **Each alert is two messages**: a text line (threat, severity, site, camera, link back
   to Ambient) followed by the video. Lark video messages cannot carry a caption.
 - **Clips over 30 MB** (Lark's upload limit) are posted as a still frame plus a link.
+  This is only a fail-safe and is unlikely to happen: no Ambient clip to date has been
+  over 5 MB.
 - **GIF clips** are posted as animated images.
 - **Clip links expire.** The service downloads each clip as soon as it arrives, so this
   only matters if you replay old payloads.
