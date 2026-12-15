@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 *.mp4
 cover.jpg
+*.sqlite3*
+*.sqlite3*

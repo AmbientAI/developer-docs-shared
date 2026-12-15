@@ -1,0 +1,12 @@
+services:
+  ambient-lark:
+    build: .
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - queue:/data   # the alert queue; keep it so restarts neither lose nor repeat alerts
+    restart: unless-stopped
+
+volumes:
+  queue:
