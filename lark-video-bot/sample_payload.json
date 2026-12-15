@@ -2,6 +2,7 @@
   "events": [
     {
       "id": 12345,
+      "status": "raised",
       "threat_signature": "Tailgating",
       "severity": "Critical",
       "site": "HQ",

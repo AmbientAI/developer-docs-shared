@@ -6,6 +6,7 @@ Each webhook is an HTTP POST with a JSON body. This module reads only these fiel
     {
       "events": [{
         "id":               12345,          # the alert's id; the same alert can be sent more than once
+        "status":           "raised",       # only "raised" is posted; resolved and reopened are skipped
         "threat_signature": "Tailgating",
         "severity":         "Critical",
         "site":             "HQ",
@@ -65,6 +66,7 @@ SAMPLE_CLIP_URL = os.environ.get("SAMPLE_CLIP_URL", "")
 # arrive under a different signed URL.
 # shortcut: in memory, so a restart re-posts; use Redis or a table if duplicates matter.
 SEEN_TTL_SECONDS = 600
+POST_ATTEMPTS = 3  # tries per clip before giving up
 _SEEN: Dict[Any, float] = {}
 _SEEN_LOCK = threading.Lock()
 
@@ -109,18 +111,22 @@ def post_clip(
         suffix = ".gif" if fmt == "gif" else ".mp4"
         clip = lv.download(clip_url, tmp, suffix=suffix)
 
-        if caption:
-            lark.send(receive_id, receive_id_type, "text", {"text": caption})
+        def send_caption() -> None:
+            # Sent only after the download and uploads, so a retry rarely repeats it.
+            if caption:
+                lark.send(receive_id, receive_id_type, "text", {"text": caption})
 
         if fmt == "gif":
             # Straight through the image endpoint — no cover frame, no 30 MB video cap.
             image_key = lark.upload_image(clip, mime="image/gif")
+            send_caption()
             return lark.send(receive_id, receive_id_type, "image", {"image_key": image_key})
 
         duration_ms, _, _ = lv.probe(clip)
         cover = lv.extract_cover(clip, tmp / "cover.jpg", duration_ms)
         image_key = lark.upload_image(cover)
         file_key = lark.upload_video(clip, duration_ms)
+        send_caption()
         return lark.send(
             receive_id, receive_id_type, "media", {"file_key": file_key, "image_key": image_key}
         )
@@ -147,6 +153,10 @@ def handle_delivery(lark: lv.LarkClient, body: Dict[str, Any]) -> Tuple[int, int
     """Post every event in one delivery that carries a clip. Returns (posted, skipped)."""
     posted = skipped = 0
     for event in body.get("events") or []:
+        if event.get("status") != "raised":
+            # Webhooks also arrive when an alert is resolved or reopened; those are not posted.
+            skipped += 1
+            continue
         clip = event.get("evidence_clip") or {}
         url = clip.get("url")
         if not url:
@@ -159,9 +169,17 @@ def handle_delivery(lark: lv.LarkClient, body: Dict[str, Any]) -> Tuple[int, int
             skipped += 1
             continue
         try:
-            post_clip(
-                lark, url, fmt=clip.get("format") or "mp4", caption=caption_for(event),
-            )
+            for attempt in range(1, POST_ATTEMPTS + 1):
+                try:
+                    post_clip(
+                        lark, url, fmt=clip.get("format") or "mp4", caption=caption_for(event),
+                    )
+                    break
+                except Exception as exc:
+                    if attempt == POST_ATTEMPTS:
+                        raise
+                    print(f"alert {key}: attempt {attempt} failed ({exc}); retrying", file=sys.stderr)
+                    time.sleep(2 * attempt)
         except BaseException:
             _SEEN.pop(key, None)  # let the next delivery of this alert try again
             raise
@@ -198,8 +216,8 @@ class Handler(BaseHTTPRequestHandler):
 
         # A clip takes several seconds to download and upload, longer than a webhook
         # sender waits, so acknowledge now and post in the background.
-        # shortcut: a failed post is only logged (traceback on stderr), never retried;
-        # put a queue between this handler and the posting if every clip must land.
+        # shortcut: a post that fails POST_ATTEMPTS times is only logged (traceback on
+        # stderr); put a queue between this handler and the posting if every clip must land.
         threading.Thread(
             target=handle_delivery, args=(self.server.lark, body), daemon=True,  # type: ignore[attr-defined]
         ).start()

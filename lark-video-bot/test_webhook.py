@@ -23,6 +23,12 @@ assert aw.handle_delivery(None, resigned) == (0, 1)
 aw._SEEN[12345] -= aw.SEEN_TTL_SECONDS + 1
 assert aw.handle_delivery(None, body) == (1, 0)
 
+# A resolved or reopened alert is never posted, even if its id has been forgotten.
+for status in ("resolved", "resolved_uncategorized", "reopened", None):
+    done = copy.deepcopy(body)
+    done["events"][0].update(id=777, status=status)
+    assert aw.handle_delivery(None, done) == (0, 1)
+
 # A delivery without a clip is skipped and does not block the later one that has it.
 early = copy.deepcopy(body)
 early["events"][0].update(id=999, evidence_clip=None)
@@ -30,8 +36,22 @@ assert aw.handle_delivery(None, early) == (0, 1)
 early["events"][0]["evidence_clip"] = body["events"][0]["evidence_clip"]
 assert aw.handle_delivery(None, early) == (1, 0)
 
-# A post that fails is not remembered, so the next delivery tries again.
+# A post that fails is tried again, and succeeds if a later attempt works.
+aw.time.sleep = lambda s: None
+calls = []
+def flaky(lark, url, **kw):
+    calls.append(url)
+    if len(calls) == 1:
+        raise RuntimeError("lark hiccup")
+aw.post_clip = flaky
+retried = copy.deepcopy(body)
+retried["events"][0]["id"] = 555
+assert aw.handle_delivery(None, retried) == (1, 0) and len(calls) == 2
+
+# After POST_ATTEMPTS failures it gives up and forgets the id, so the next delivery tries again.
+calls.clear()
 def boom(*a, **kw):
+    calls.append(1)
     raise RuntimeError("lark down")
 aw.post_clip = boom
 late = copy.deepcopy(body)
@@ -41,7 +61,7 @@ try:
     raise AssertionError("expected the failure to propagate")
 except RuntimeError:
     pass
-assert 1000 not in aw._SEEN
+assert 1000 not in aw._SEEN and len(calls) == aw.POST_ATTEMPTS
 
 assert len(posts) == 3
 print("ok")

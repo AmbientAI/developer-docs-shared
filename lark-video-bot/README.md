@@ -96,6 +96,8 @@ That's it. The next alert shows up in your chat.
   several times (retries, updates), with or without the clip. The service posts an
   alert the first time it arrives with a clip, skips deliveries that have no clip, and
   ignores repeats of that alert for the next 10 minutes.
+- **Only new alerts are posted.** Ambient also sends a webhook when an alert is resolved
+  or reopened; the service ignores those, whenever they arrive.
 - **Each alert is two messages**: a text line (threat, severity, site, camera, link back
   to Ambient) followed by the video. Lark video messages cannot carry a caption.
 - **Clips over 30 MB** (Lark's upload limit) are posted as a still frame plus a link.
@@ -108,9 +110,11 @@ That's it. The next alert shows up in your chat.
 
 It is a starting point that you own and run, kept short enough to read in one sitting.
 
-- A clip that fails to post (Lark or network error) is logged and not retried.
-- Already-posted alert ids are remembered in memory for 10 minutes. An alert delivered
-  again after that, or after a restart, is posted again.
+- A clip that fails to post (Lark or network error) is tried 3 times, a few seconds
+  apart. If all 3 fail, the error is logged and the alert is not posted.
+- Already-posted alert ids are remembered in memory for 10 minutes. An alert that is
+  still unresolved and delivered again after that, or after a restart, is posted again.
+  This is unlikely.
 - One chat for every alert. To route by site or threat, change `handle_delivery` in
   `ambient_webhook.py` — the event fields are listed at the top of that file.
 
